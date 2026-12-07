@@ -49,6 +49,8 @@ This repository has a starter template and ready-to-use modules, all written in 
 | [secret-scanner](secret-scanner) | Finds API keys, tokens, private keys and passwords in tickets, logs and messages, and masks them, without ever returning the full secret | about 110 KB |
 | [file-type-checker](file-type-checker) | Checks what a file really is from its bytes and flags disguised programs, double extensions, Office macros, PDF JavaScript, script in SVG and risky archives | about 160 KB |
 | [url-inspector](url-inspector) | Pulls links out of emails, tickets and pages and flags lookalike domains, link text that names another site, user@host and numeric-IP tricks, shorteners and redirects | about 140 KB |
+| [grounding-checker](grounding-checker) | Checks an AI answer against its sources: quotes, amounts, percentages, numbers, dates, ids, phone numbers, links and names must appear in them, each reported as supported, altered or unsupported with the passage, and a pass, review or fail verdict | about 220 KB |
+| [text-redline](text-redline) | Compares an original and an edited text word by word and returns the changes with context, an HTML redline, a plain-text redline and a unified diff | about 220 KB |
 | [record-diff](record-diff) | Compares an incoming record with the stored version and returns only the changed fields, a patch and old/new values | about 120 KB |
 | [record-linkage](record-linkage) | Finds duplicate people, companies or products in one list or across two, with Fellegi-Sunter probabilities learned from your data, Soft TF-IDF for company names, a per-field explanation and clusters | about 240 KB |
 
