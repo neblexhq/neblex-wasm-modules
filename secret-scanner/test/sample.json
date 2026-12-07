@@ -1,0 +1,4 @@
+{
+  "text": "Deploy failed. Logs:\nDATABASE_URL=postgres://app:Wint3r!2026x@db.internal:5432/prod\ncurl -H 'Authorization: Bearer abcDEF123456ghiJKL789mnoPQR' https://api.example.com/v1\nUsing AWS key AKIAIOSFODNN7EXAMPLE from the docs, retrying...",
+  "_options": { "mode": "redact" }
+}
