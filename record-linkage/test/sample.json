@@ -1,0 +1,21 @@
+{
+  "source": "crm-contacts",
+  "records": [
+    { "id": "C-101", "name": "Dana Reyes", "company": "Acme Widgets LLC", "email": "dana.reyes@acme.example", "zip": "94107" },
+    { "id": "C-102", "name": "Dana Reyes", "company": "ACME Widgets", "email": "dreyes@acme.example", "zip": "94107" },
+    { "id": "C-103", "name": "Omar Haddad", "company": "Globex Corporation", "email": "omar@globex.example", "zip": "60601" },
+    { "id": "C-104", "name": "Omar Hadad", "company": "Globex Corp.", "email": "omar@globex.example", "zip": "60601" },
+    { "id": "C-105", "name": "Priya Nair", "company": "Initech Inc", "email": "priya.nair@initech.example", "zip": "73301" },
+    { "id": "C-106", "name": "Lucas Silva", "company": "Umbrella Corp", "email": "lucas@umbrella.example", "zip": "73301" }
+  ],
+  "_options": {
+    "fields": [
+      { "field": "name", "method": "jaro_winkler", "m": [0.05, 0.1, 0.25, 0.6], "u": [0.95, 0.03, 0.015, 0.005] },
+      { "field": "company", "method": "soft_tfidf", "ignore_words": ["legal_suffixes"], "m": [0.05, 0.15, 0.2, 0.6], "u": [0.9, 0.06, 0.03, 0.01] },
+      { "field": "email", "method": "exact", "m": [0.4, 0.6], "u": [0.999, 0.001] },
+      { "field": "zip", "method": "exact", "m": [0.1, 0.9], "u": [0.95, 0.05] }
+    ],
+    "estimate": false,
+    "prior": 0.05
+  }
+}

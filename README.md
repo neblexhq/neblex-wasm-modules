@@ -50,6 +50,7 @@ This repository has a starter template and ready-to-use modules, all written in 
 | [file-type-checker](file-type-checker) | Checks what a file really is from its bytes and flags disguised programs, double extensions, Office macros, PDF JavaScript, script in SVG and risky archives | about 160 KB |
 | [url-inspector](url-inspector) | Pulls links out of emails, tickets and pages and flags lookalike domains, link text that names another site, user@host and numeric-IP tricks, shorteners and redirects | about 140 KB |
 | [record-diff](record-diff) | Compares an incoming record with the stored version and returns only the changed fields, a patch and old/new values | about 120 KB |
+| [record-linkage](record-linkage) | Finds duplicate people, companies or products in one list or across two, with Fellegi-Sunter probabilities learned from your data, Soft TF-IDF for company names, a per-field explanation and clusters | about 240 KB |
 
 ### Validate and standardize
 
@@ -58,7 +59,7 @@ This repository has a starter template and ready-to-use modules, all written in 
 | [address-standardizer](address-standardizer) | Standardizes US and Canadian addresses USPS-style (suffixes, directions, units, states, ZIP and postal codes) and country names; formats, doesn't verify | about 125 KB |
 | [identifier-validator](identifier-validator) | Validates and normalizes IBANs, EU and UK VAT number formats, GTIN/EAN/UPC barcodes, US ABA routing numbers and LEIs on each record | about 105 KB |
 | [json-schema-validator](json-schema-validator) | Checks records against a JSON Schema (drafts 4 to 2020-12, with formats) and lists every problem with its field, for data contracts on payloads and files | about 2.4 MB |
-| [phone-number](phone-number) | Validates phone numbers against each country's numbering plan and adds the country, type (mobile, landline, toll-free, VoIP), extension and E.164/national formats | about 2.0 MB |
+| [phone-number](phone-number) | Validates phone numbers against each country's numbering plan and adds the country, type (mobile, landline, toll-free, VoIP), extension and E.164/national formats; reads the country and missing area codes from the address, and checks whole lists in one call | about 2.1 MB |
 
 ### Run business rules and calculations
 
