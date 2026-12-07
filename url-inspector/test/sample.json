@@ -1,0 +1,5 @@
+{
+  "subject": "Action required: your account is locked",
+  "body": "<p>We noticed unusual sign-ins. <a href=\"https://secure-login.example-verify.top/signin\">https://www.paypal.com/signin</a></p><p>Or use <a href=\"https://xn--80ak6aa92e.com/id\">our ID page</a> and <a href=\"https://bit.ly/3xYz\">this form</a>.</p><p><a href=\"https://www.paypal.com/help\">Help Center</a></p>",
+  "_options": { "field": "body" }
+}
