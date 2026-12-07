@@ -45,6 +45,9 @@ This repository has a starter template and ready-to-use modules, all written in 
 |---|---|---|
 | [pii-redactor](pii-redactor) | Replaces emails, phone numbers, card numbers, SSNs, IBANs, IP addresses and names you list with placeholders before text reaches an AI model or a log | about 140 KB |
 | [jwt-decoder](jwt-decoder) | Decodes JSON Web Tokens into header, claims and readable dates, and checks expiry against a time you pass in (it does not verify signatures) | about 95 KB |
+| [hidden-text-scanner](hidden-text-scanner) | Finds what a reader can't see but an AI model will: invisible and right-to-left characters, decoded hidden payloads, lookalike letters, hidden HTML text and instruction-like phrases | about 160 KB |
+| [secret-scanner](secret-scanner) | Finds API keys, tokens, private keys and passwords in tickets, logs and messages, and masks them, without ever returning the full secret | about 110 KB |
+| [file-type-checker](file-type-checker) | Checks what a file really is from its bytes and flags disguised programs, double extensions, Office macros, PDF JavaScript, script in SVG and risky archives | about 160 KB |
 | [record-diff](record-diff) | Compares an incoming record with the stored version and returns only the changed fields, a patch and old/new values | about 120 KB |
 
 ### Validate and standardize
