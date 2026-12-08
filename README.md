@@ -78,6 +78,10 @@ This repository has a starter template and ready-to-use modules, all written in 
 
 Each module works by rules, patterns, check digits or formulas, so results are repeatable and cost nothing per record. They handle predictable formats; route what they flag or can't read to an AI step or a person.
 
+## Guides
+
+- [Put limits on what an AI agent can do, with a decision table](guides/guard-agent-actions.md): allow, approve or deny each proposed tool call with the built-in Rules step.
+
 ## Download
 
 Built `.wasm` files for every module are attached to the [latest release](https://github.com/neblexhq/neblex-wasm-modules/releases/latest). Download the one you need and upload it to Neblex; no build tools are required. To change a module, build it from source as described below.
