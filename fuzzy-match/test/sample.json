@@ -1,0 +1,12 @@
+{
+  "invoice_id": "INV-20931",
+  "supplier_name": "ACME Corp.",
+  "vendors": [
+    { "vendor_id": "V-100", "name": "Acme Corporation" },
+    { "vendor_id": "V-200", "name": "Apex Manufacturing" },
+    { "vendor_id": "V-300", "name": "Acme Tools Ltd" },
+    { "vendor_id": "V-400", "name": "Initech LLC" },
+    { "vendor_id": "V-500", "name": "Umbrella Health" }
+  ],
+  "_options": { "query_field": "supplier_name", "choices_field": "vendors", "choice_key": "name", "score_cutoff": 85, "limit": 3 }
+}

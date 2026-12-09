@@ -53,6 +53,7 @@ This repository has a starter template and ready-to-use modules, all written in 
 | [text-redline](text-redline) | Compares an original and an edited text word by word and returns the changes with context, an HTML redline, a plain-text redline and a unified diff | about 220 KB |
 | [record-diff](record-diff) | Compares an incoming record with the stored version and returns only the changed fields, a patch and old/new values | about 120 KB |
 | [record-linkage](record-linkage) | Finds duplicate people, companies or products in one list or across two, with Fellegi-Sunter probabilities learned from your data, Soft TF-IDF for company names, a per-field explanation and clusters | about 240 KB |
+| [fuzzy-match](fuzzy-match) | Finds the closest matches for a value in a reference list (vendor master, catalog, CRM accounts) with the same scorers and 0-100 scores as RapidFuzz, for one record or a whole list in one call | about 140 KB |
 
 ### Validate and standardize
 
