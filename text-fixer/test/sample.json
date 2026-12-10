@@ -1,0 +1,8 @@
+{
+  "rows": [
+    {"id": 1, "name": "JosÃ© MartÃ­nez", "note": "Donâ€™t ship before Friday â€” thanks"},
+    {"id": 2, "name": "Ð\u009cÐ¾Ñ\u0081ÐºÐ²Ð°", "note": "&lt;b&gt;caf&eacute;&lt;/b&gt;"},
+    {"id": 3, "name": "ﬁnance ＴＥＡＭ", "note": "Already clean: Zürich, São Paulo"}
+  ],
+  "_options": {"list": "rows", "fields": ["name", "note"]}
+}

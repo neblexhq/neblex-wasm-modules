@@ -60,6 +60,7 @@ This repository has a starter template and ready-to-use modules, all written in 
 | Module | What it does | Size |
 |---|---|---|
 | [address-parser](address-parser) | Splits one-line US addresses into labeled parts (number, street, unit, PO box, city, state, ZIP, recipient) with the same results as Python usaddress, whose trained model it runs; reports addresses it can't split cleanly instead of guessing | about 280 KB |
+| [text-fixer](text-fixer) | Repairs mojibake (CafÃ© → Café, donâ€™t → don't, even when garbled twice or only in places), HTML entities, curly quotes, ligatures, full-width characters and control characters with the same results as Python ftfy, and lists the steps it took | about 340 KB |
 | [address-standardizer](address-standardizer) | Standardizes US and Canadian addresses USPS-style (suffixes, directions, units, states, ZIP and postal codes) and country names; formats, doesn't verify | about 125 KB |
 | [identifier-validator](identifier-validator) | Validates and normalizes IBANs, EU and UK VAT number formats, GTIN/EAN/UPC barcodes, US ABA routing numbers and LEIs on each record | about 105 KB |
 | [json-schema-validator](json-schema-validator) | Checks records against a JSON Schema (drafts 4 to 2020-12, with formats) and lists every problem with its field, for data contracts on payloads and files | about 2.4 MB |
