@@ -1,0 +1,8 @@
+{
+  "rows": [
+    {"id": 1, "invoice_date": "March 5th, 2024 5pm", "received": "Thu, 07 Mar 2024 09:14:02 -0500"},
+    {"id": 2, "invoice_date": "05/03/24", "received": "2024-03-08T17:30:00Z"},
+    {"id": 3, "invoice_date": "Invoice dated 3rd of March 2024", "received": "not a date"}
+  ],
+  "_options": {"list": "rows", "fields": ["invoice_date", "received"], "fuzzy": true, "default": "2024-01-01"}
+}
