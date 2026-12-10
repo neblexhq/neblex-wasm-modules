@@ -35,7 +35,7 @@ One record or an array of records, each with the text and the fields to find:
 How values are found:
 
 - Labels are matched case-insensitively on word boundaries, so `total` doesn't match inside "Subtotal" and `po` doesn't match inside "report". Longer labels are tried first.
-- The value is what follows the label on the same line, after separators such as `:`, `#`, `No.` or `Number`, up to a gap of two or more spaces (the next column in a two-column layout). When nothing follows the label, the next non-empty line is used ("Bill To:" then the name below it).
+- The value is what follows the label on the same line, after separators such as `:`, `#`, `No.` or `Number`, up to a gap of two or more spaces (the next column in a two-column layout) or up to another configured label followed by `:`. PDF text often joins two columns with one space, so `Invoice No: INV-2026-0142 Invoice Date: Dec 9, 2026` still gives `INV-2026-0142`. A label word without a colon stays part of the value. When nothing follows the label, the next non-empty line is used ("Bill To:" then the name below it).
 
 ## Output
 

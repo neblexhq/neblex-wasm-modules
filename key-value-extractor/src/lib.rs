@@ -100,11 +100,13 @@ fn extract_record(record: Value) -> Value {
         m.remove(&field);
     }
     let lines: Vec<&str> = text.lines().collect();
+    // Every configured label: a value stops where another "Label:" starts on the same line.
+    let all_labels: Vec<String> = specs.iter().flat_map(|f| f.labels.iter().cloned()).collect();
     let mut values = Map::new();
     let mut found = Map::new();
     let mut missing = Vec::new();
     for f in &specs {
-        match find_value(&lines, &f.labels) {
+        match find_value(&lines, &f.labels, &all_labels) {
             Some((line, label, raw)) => {
                 let v = typed(&raw, f.kind, &date_order);
                 found.insert(f.name.clone(), json!({ "label": label, "line": line + 1, "raw": raw }));
@@ -131,27 +133,28 @@ fn extract_record(record: Value) -> Value {
 
 /// The first line containing one of the labels (checked in order, longest first, on word
 /// boundaries), and the value after it: the rest of that line up to a gap of 2+ spaces or a tab,
-/// or, when nothing follows the label, the next non-empty line.
-fn find_value(lines: &[&str], labels: &[String]) -> Option<(usize, String, String)> {
+/// or up to another configured label followed by ":" (two columns joined by a single space, as
+/// PDF text often is), or, when nothing follows the label, the next non-empty line.
+fn find_value(lines: &[&str], labels: &[String], all_labels: &[String]) -> Option<(usize, String, String)> {
     let mut sorted: Vec<&String> = labels.iter().collect();
     sorted.sort_by_key(|l| std::cmp::Reverse(l.chars().count()));
     for (n, line) in lines.iter().enumerate() {
         let lower = line.to_lowercase();
         if lower.len() != line.len() {
             // Lowercasing changed byte lengths (rare non-ASCII); fall back to an ASCII match.
-            if let Some(r) = match_line(line, &line.to_ascii_lowercase(), &sorted, lines, n) {
+            if let Some(r) = match_line(line, &line.to_ascii_lowercase(), &sorted, all_labels, lines, n) {
                 return Some(r);
             }
             continue;
         }
-        if let Some(r) = match_line(line, &lower, &sorted, lines, n) {
+        if let Some(r) = match_line(line, &lower, &sorted, all_labels, lines, n) {
             return Some(r);
         }
     }
     None
 }
 
-fn match_line(line: &str, lower: &str, labels: &[&String], lines: &[&str], n: usize) -> Option<(usize, String, String)> {
+fn match_line(line: &str, lower: &str, labels: &[&String], all_labels: &[String], lines: &[&str], n: usize) -> Option<(usize, String, String)> {
     for label in labels {
         let mut from = 0;
         while let Some(p) = lower[from..].find(label.as_str()).map(|p| p + from) {
@@ -160,13 +163,13 @@ fn match_line(line: &str, lower: &str, labels: &[&String], lines: &[&str], n: us
             let after_ok = end >= lower.len() || !lower[end..].chars().next().is_some_and(char::is_alphanumeric) || label.ends_with(|c: char| !c.is_alphanumeric());
             if before_ok && after_ok {
                 let rest = strip_separators(&line[end..]);
-                let value = first_cell(rest);
+                let value = cut_at_label(&first_cell(rest), all_labels);
                 if !value.is_empty() {
                     return Some((n, (*label).clone(), value));
                 }
                 if rest.trim().is_empty() {
                     if let Some((k, next)) = lines.iter().enumerate().skip(n + 1).find(|(_, l)| !l.trim().is_empty()) {
-                        return Some((k, (*label).clone(), first_cell(next.trim())));
+                        return Some((k, (*label).clone(), cut_at_label(&first_cell(next.trim()), all_labels)));
                     }
                 }
             }
@@ -201,6 +204,34 @@ fn first_cell(s: &str) -> String {
     let s = s.trim();
     let end = s.find("  ").into_iter().chain(s.find('\t')).min().unwrap_or(s.len());
     s[..end].trim().to_owned()
+}
+
+/// Cuts a value where another configured label followed by ":" starts, on a word boundary:
+/// "INV-2026-0142 Invoice Date: Dec 9, 2026" with the label "invoice date" gives "INV-2026-0142".
+/// Without the colon the text stays, so a company called "Total Supply" is not cut at "total".
+fn cut_at_label(value: &str, all_labels: &[String]) -> String {
+    let lower = value.to_ascii_lowercase();
+    let mut cut = value.len();
+    for label in all_labels {
+        if label.len() != label.to_ascii_lowercase().len() {
+            continue;
+        }
+        let mut from = 0;
+        while let Some(p) = lower[from..].find(label.as_str()).map(|p| p + from) {
+            let end = p + label.len();
+            from = end;
+            if p == 0 || p >= cut || lower[..p].chars().next_back().is_some_and(char::is_alphanumeric) {
+                continue;
+            }
+            let after = lower[end..].trim_start_matches([' ', '.', '#']);
+            let after = ["number", "no", "nr"].iter().find_map(|w| after.strip_prefix(w).filter(|r| !r.starts_with(char::is_alphanumeric))).unwrap_or(after).trim_start_matches([' ', '.', '#']);
+            if after.starts_with(':') && (label.ends_with(|c: char| !c.is_alphanumeric()) || !lower[end..].starts_with(char::is_alphanumeric)) {
+                cut = p;
+                break;
+            }
+        }
+    }
+    value[..cut].trim_end_matches([' ', ',', ';', '|', '/']).trim().to_owned()
 }
 
 fn typed(raw: &str, kind: Kind, date_order: &str) -> Value {
@@ -411,6 +442,25 @@ Total Due:  USD 1,250.00\n";
         let out = run(br#"{"text": "Report 7\nSubtotal: 10.00\nTotal: 12.00", "_options": {"fields": {"total": {"labels": ["total"], "type": "number"}, "po": ["po"]}}}"#);
         assert_eq!(out["fields"]["total"], json!(12.0));
         assert_eq!(out["fields"]["po"], Value::Null);
+    }
+
+    #[test]
+    fn columns_joined_by_one_space() {
+        // PDF text often joins two columns with a single space instead of an aligned gap.
+        let text = "INVOICE\nInvoice No: INV-2026-0142 Invoice Date: Dec 9, 2026\nPO Number: 45-2207 Due Date: Jan 8, 2027\nBill To:\nAcme Test Co.\nTotal Due: USD 1,250.00";
+        let out = run(serde_json::to_vec(&json!({ "text": text, "_options": opts() })).unwrap().as_slice());
+        let f = &out["fields"];
+        assert_eq!(f["invoice_number"], json!("INV-2026-0142"));
+        assert_eq!(f["invoice_date"], json!("2026-12-09"));
+        assert_eq!(f["po_number"], json!("45-2207"));
+        assert_eq!(f["due_date"], json!("2027-01-08"));
+        assert_eq!(f["bill_to"], json!("Acme Test Co."));
+        assert_eq!(out["found"]["invoice_number"]["raw"], json!("INV-2026-0142"));
+        // A label word without a colon is part of the value.
+        let out = run(br#"{"text": "Vendor: Total Supply Due Date Pending", "_options": {"fields": {"vendor": ["vendor"], "due": ["due date"]}}}"#);
+        assert_eq!(out["fields"]["vendor"], json!("Total Supply Due Date Pending"));
+        // "Invoice No.:" style labels cut too.
+        assert_eq!(cut_at_label("A-1 Invoice No.: 7", &["invoice".into()]), "A-1");
     }
 
     #[test]
