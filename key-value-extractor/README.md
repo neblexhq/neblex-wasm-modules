@@ -36,6 +36,10 @@ How values are found:
 
 - Labels are matched case-insensitively on word boundaries, so `total` doesn't match inside "Subtotal" and `po` doesn't match inside "report". Longer labels are tried first.
 - The value is what follows the label on the same line, after separators such as `:`, `#`, `No.` or `Number`, up to a gap of two or more spaces (the next column in a two-column layout) or up to another configured label followed by `:`. PDF text often joins two columns with one space, so `Invoice No: INV-2026-0142 Invoice Date: Dec 9, 2026` still gives `INV-2026-0142`. A label word without a colon stays part of the value. When nothing follows the label, the next non-empty line is used ("Bill To:" then the name below it).
+- A value on the label's own line wins over one below it, so a "Total" column heading in a line-item table doesn't hide the "Total" line at the end. A candidate that can't be read as the field's type is used only when nothing better turns up.
+- A label inside a longer configured label belongs to the longer one: `date` doesn't match in "Due Date", and `due` doesn't match in "Total Due".
+- In a row of labels with the values on the next line ("Invoice No   Invoice Date   PO Number"), each value is taken from the same column below. When the two lines don't have the same number of cells, the field is left out and listed in `missing` rather than guessed.
+- For amounts, a rate next to the label is skipped: "Sales Tax (8.25%): 41.20" and "Tax 8.25% 41.20" both give 41.20. A currency in its own column ("Total  USD  1,250.00") is skipped too.
 
 ## Output
 

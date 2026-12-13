@@ -106,7 +106,7 @@ fn extract_record(record: Value) -> Value {
     let mut found = Map::new();
     let mut missing = Vec::new();
     for f in &specs {
-        match find_value(&lines, &f.labels, &all_labels) {
+        match find_value(&lines, f, &all_labels, &date_order) {
             Some((line, label, raw)) => {
                 let v = typed(&raw, f.kind, &date_order);
                 found.insert(f.name.clone(), json!({ "label": label, "line": line + 1, "raw": raw }));
@@ -131,52 +131,133 @@ fn extract_record(record: Value) -> Value {
     Value::Object(m)
 }
 
-/// The first line containing one of the labels (checked in order, longest first, on word
-/// boundaries), and the value after it: the rest of that line up to a gap of 2+ spaces or a tab,
-/// or up to another configured label followed by ":" (two columns joined by a single space, as
-/// PDF text often is), or, when nothing follows the label, the next non-empty line.
-fn find_value(lines: &[&str], labels: &[String], all_labels: &[String]) -> Option<(usize, String, String)> {
-    let mut sorted: Vec<&String> = labels.iter().collect();
+/// The value for a field. Lines are read top to bottom and longer labels are tried first, in two
+/// passes: a value on the label's own line wins over one below the label, so a "Total" column
+/// heading does not hide the "Total" line at the end. A candidate that cannot be read as the
+/// field's type is kept only when nothing better turns up.
+fn find_value(lines: &[&str], f: &Field, all_labels: &[String], date_order: &str) -> Option<(usize, String, String)> {
+    let mut sorted: Vec<&String> = f.labels.iter().collect();
     sorted.sort_by_key(|l| std::cmp::Reverse(l.chars().count()));
-    for (n, line) in lines.iter().enumerate() {
-        let lower = line.to_lowercase();
-        if lower.len() != line.len() {
-            // Lowercasing changed byte lengths (rare non-ASCII); fall back to an ASCII match.
-            if let Some(r) = match_line(line, &line.to_ascii_lowercase(), &sorted, all_labels, lines, n) {
-                return Some(r);
+    let mut unreadable = None;
+    for below in [false, true] {
+        for (n, line) in lines.iter().enumerate() {
+            let lower = line.to_lowercase();
+            // Lowercasing can change byte lengths (rare non-ASCII); fall back to an ASCII match.
+            let lower = if lower.len() == line.len() { lower } else { line.to_ascii_lowercase() };
+            for label in &sorted {
+                for p in label_positions(&lower, label) {
+                    let end = p + label.len();
+                    if inside_longer_label(&lower, p, end, all_labels) {
+                        continue;
+                    }
+                    let hit = if below { value_below(lines, n, p, end, all_labels) } else { (!in_label_row(line, p, all_labels)).then(|| value_beside(line, end, f.kind, all_labels)).flatten().map(|v| (n, v)) };
+                    let Some((at, raw)) = hit else { continue };
+                    if !typed(&raw, f.kind, date_order).is_null() {
+                        return Some((at, (*label).clone(), raw));
+                    }
+                    unreadable.get_or_insert((at, (*label).clone(), raw));
+                }
             }
-            continue;
-        }
-        if let Some(r) = match_line(line, &lower, &sorted, all_labels, lines, n) {
-            return Some(r);
         }
     }
-    None
+    unreadable
 }
 
-fn match_line(line: &str, lower: &str, labels: &[&String], all_labels: &[String], lines: &[&str], n: usize) -> Option<(usize, String, String)> {
-    for label in labels {
-        let mut from = 0;
-        while let Some(p) = lower[from..].find(label.as_str()).map(|p| p + from) {
-            let end = p + label.len();
-            let before_ok = p == 0 || !lower[..p].chars().next_back().is_some_and(char::is_alphanumeric);
-            let after_ok = end >= lower.len() || !lower[end..].chars().next().is_some_and(char::is_alphanumeric) || label.ends_with(|c: char| !c.is_alphanumeric());
-            if before_ok && after_ok {
-                let rest = strip_separators(&line[end..]);
-                let value = cut_at_label(&first_cell(rest), all_labels);
-                if !value.is_empty() {
-                    return Some((n, (*label).clone(), value));
-                }
-                if rest.trim().is_empty() {
-                    if let Some((k, next)) = lines.iter().enumerate().skip(n + 1).find(|(_, l)| !l.trim().is_empty()) {
-                        return Some((k, (*label).clone(), cut_at_label(&first_cell(next.trim()), all_labels)));
-                    }
-                }
+/// Where a label starts in a line, on word boundaries.
+fn label_positions(lower: &str, label: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(p) = lower[from..].find(label).map(|p| p + from) {
+        let end = p + label.len();
+        let before_ok = !lower[..p].chars().next_back().is_some_and(char::is_alphanumeric);
+        let after_ok = !lower[end..].chars().next().is_some_and(char::is_alphanumeric) || label.ends_with(|c: char| !c.is_alphanumeric());
+        if before_ok && after_ok {
+            out.push(p);
+        }
+        from = end;
+    }
+    out
+}
+
+/// "date" inside "Due Date" belongs to the longer label, not to the field that lists "date".
+fn inside_longer_label(lower: &str, start: usize, end: usize, all_labels: &[String]) -> bool {
+    all_labels.iter().filter(|l| l.len() > end - start).any(|l| label_positions(lower, l).iter().any(|p| *p <= start && p + l.len() >= end))
+}
+
+/// The value on the label's own line, up to the next column or the next label.
+fn value_beside(line: &str, end: usize, kind: Kind, all_labels: &[String]) -> Option<String> {
+    let mut rest = strip_separators(&line[end..]);
+    if matches!(kind, Kind::Amount | Kind::Number) {
+        // "Sales Tax (8.25%): 41.20" and "Tax 8.25% 41.20": the rate is not the amount.
+        while let Some(r) = after_percent(rest) {
+            rest = strip_separators(r);
+        }
+        // "Total  USD  1,250.00": the currency can sit in a column of its own.
+        if first_cell(rest).len() <= 4 && !first_cell(rest).contains(|c: char| c.is_ascii_digit()) {
+            let next = rest.trim_start()[first_cell(rest).len()..].trim_start();
+            if next.starts_with(|c: char| c.is_ascii_digit()) {
+                return Some(format!("{} {}", first_cell(rest), first_cell(next)).trim().to_owned());
             }
-            from = end;
         }
     }
-    None
+    let value = cut_at_label(&first_cell(rest), all_labels);
+    (!value.is_empty() && !is_label(&value, all_labels)).then_some(value)
+}
+
+/// What follows a leading "(8.25%)" or "8.25%".
+fn after_percent(s: &str) -> Option<&str> {
+    let t = s.trim_start();
+    let (body, close) = match t.strip_prefix('(') {
+        Some(b) => (b, true),
+        None => (t, false),
+    };
+    let digits = body.trim_start().trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ','));
+    if digits.len() == body.trim_start().len() {
+        return None;
+    }
+    let rest = digits.trim_start().strip_prefix('%')?;
+    Some(if close { rest.trim_start().strip_prefix(')').unwrap_or(rest) } else { rest })
+}
+
+/// The value under a label. In a row of labels ("Invoice No   Invoice Date   PO Number") it is
+/// the cell in the same column of the next line; a label alone takes the next line's first cell.
+fn value_below(lines: &[&str], n: usize, p: usize, end: usize, all_labels: &[String]) -> Option<(usize, String)> {
+    let line = lines[n];
+    let head = cells(line);
+    let k = cells(&line[..p]).len();
+    let (at, next) = lines.iter().enumerate().skip(n + 1).find(|(_, l)| !l.trim().is_empty())?;
+    let row = cells(next);
+    let labels = head.iter().filter(|c| is_label(c, all_labels)).count();
+    let value = if head.len() > 1 && labels > 1 {
+        // A row of labels: only trust the column when both lines have the same cells.
+        (row.len() == head.len()).then(|| row.get(k).cloned()).flatten()?
+    } else if k == 0 && strip_separators(&line[end..]).trim().is_empty() || k == 0 && head.len() > 1 && is_label(&head[0], all_labels) {
+        row.first().cloned()?
+    } else {
+        return None;
+    };
+    let value = cut_at_label(&value, all_labels);
+    (!value.is_empty() && !is_label(&value, all_labels)).then_some((at, value))
+}
+
+/// True when the label at `p` is a cell of its own next to another label cell: a row of labels,
+/// whose values are on the next line.
+fn in_label_row(line: &str, p: usize, all_labels: &[String]) -> bool {
+    let head = cells(line);
+    let k = cells(&line[..p]).len();
+    let label = |i: usize| head.get(i).is_some_and(|c| is_label(c, all_labels));
+    label(k) && (label(k + 1) || k > 0 && label(k - 1))
+}
+
+/// True when a cell holds nothing but a configured label.
+fn is_label(cell: &str, all_labels: &[String]) -> bool {
+    let c = cell.trim().trim_end_matches([':', '.', ' ']).to_lowercase();
+    all_labels.iter().any(|l| c == l.trim_end_matches([':', '.', ' ']))
+}
+
+/// The columns of a line: parts separated by two or more spaces or a tab.
+fn cells(l: &str) -> Vec<String> {
+    l.split('\t').flat_map(|p| p.split("  ")).map(str::trim).filter(|c| !c.is_empty()).map(str::to_owned).collect()
 }
 
 /// Drops what usually sits between a label and its value: spaces, ":", "#", ".", "-", "=" and
@@ -333,9 +414,6 @@ pub fn date(raw: &str, order: &str) -> Option<String> {
 /// by 2+ spaces or tabs. Each row is matched to the header by position; a missing last cell is null.
 /// Lines of "Label: value" pairs are not tables.
 fn tables(lines: &[&str]) -> Vec<Value> {
-    let cells = |l: &str| -> Vec<String> {
-        l.split('\t').flat_map(|p| p.split("  ")).map(str::trim).filter(|c| !c.is_empty()).map(str::to_owned).collect()
-    };
     let mut out = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -461,6 +539,30 @@ Total Due:  USD 1,250.00\n";
         assert_eq!(out["fields"]["vendor"], json!("Total Supply Due Date Pending"));
         // "Invoice No.:" style labels cut too.
         assert_eq!(cut_at_label("A-1 Invoice No.: 7", &["invoice".into()]), "A-1");
+    }
+
+    #[test]
+    fn real_invoice_layouts() {
+        let o = json!({ "date_order": "mdy", "fields": {
+            "number": ["invoice no", "invoice #"], "date": { "labels": ["invoice date", "date"], "type": "date" }, "due": { "labels": ["due date", "due"], "type": "date" },
+            "po": ["purchase order"], "tax": { "labels": ["sales tax", "tax"], "type": "amount" }, "total": { "labels": ["total due", "total"], "type": "amount" } } });
+        let read = |t: &str| run(serde_json::to_vec(&json!({ "text": t, "_options": o })).unwrap().as_slice())["fields"].clone();
+        // Labels in a row with their values below, a "Total" column heading, and a tax rate.
+        let f = read("INVOICE\nInvoice No  Invoice Date  Due Date  Purchase Order  Terms\nA-17  17-Feb-2026  19-Mar-2026  PO-9  Net 30\nItem  Qty  Total\nBolt  2  9.60\nNut  1  1.00\nSales Tax (5.5%):  0.58\nTotal:  11.18");
+        assert_eq!(f["number"], json!("A-17"));
+        assert_eq!(f["date"], json!("2026-02-17"));
+        assert_eq!(f["due"], json!("2026-03-19"));
+        assert_eq!(f["po"], json!("PO-9"));
+        assert_eq!(f["tax"]["amount"], json!(0.58));
+        assert_eq!(f["total"]["amount"], json!(11.18));
+        // "date" in "Due Date" is not the invoice date; "Total Due" is not a due date.
+        let f = read("Due Date: 03/19/2026\nTotal Due  USD  1,250.00\nTax 8.25% 41.20");
+        assert_eq!(f["date"], Value::Null);
+        assert_eq!(f["due"], json!("2026-03-19"));
+        assert_eq!(f["total"], json!({ "amount": 1250.0, "currency": "USD" }));
+        assert_eq!(f["tax"]["amount"], json!(41.2));
+        // A row of labels whose values do not line up is left for review.
+        assert_eq!(read("Invoice No  Invoice Date  Purchase Order\nA-17  17-Feb-2026")["number"], Value::Null);
     }
 
     #[test]
