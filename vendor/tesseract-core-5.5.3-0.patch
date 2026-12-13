@@ -1,0 +1,718 @@
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/ccmain/pagefind.rs b/tesseract-core-5.5.3-0/src/ccmain/pagefind.rs
+--- a/tesseract-core-5.5.3-0/src/ccmain/pagefind.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/ccmain/pagefind.rs	2026-12-12 11:29:44
+@@ -437,6 +437,12 @@
+     let base = crate::textord::blobgrid::GridBase::new(gridsize, bleft, tright);
+     let mut finder = ColFinder::new(&base, resolution);
+     let mut grid = page_grid(pix, gridsize);
++    // The image-frame box of every blob. `TabFind::Deskew` rotates the
++    // BLOBNBOX boxes only; the C_BLOB outlines stay in image coordinates, and
++    // `RotateAndExplodeBlobList` gets the boxes back from them with
++    // `compute_bounding_box` (colfind.cpp:1509-1540). The port's blobs carry
++    // no outlines, so the boxes are kept here instead.
++    let image_boxes: Vec<GridBox> = blobs.iter().map(|b| b.bbox).collect();
+     let mut tabfind = TabFind::new(bleft, tright, page.vertical);
+     tabfind.register_rule_lines(
+         &page.v_lines,
+@@ -496,13 +502,32 @@
+         .iter()
+         .map(|&b| blobs[b].bbox)
+         .collect();
+-    let leader_parts = stroke_width.find_leader_partitions(
++    let (leader_parts, to_blobs, to_small) = stroke_width.find_leader_partitions(
+         blobs,
+         &page_blobs.small_order,
+         &page_blobs.noise_order,
+         &normal_boxes,
+         0,
+     );
++    // The lists as FindLeadersAndMarkNoise leaves them (strokewidth.cpp:
++    // 490-520): the non-leader small blobs (dashes, commas, broken characters)
++    // join the end of the block's blobs, the small list keeps only leaders, and
++    // the leaders and joined blobs leave the noise list for the small list.
++    let mut normal_order: Vec<usize> = page_blobs.normal_order.clone();
++    normal_order.extend_from_slice(&to_blobs);
++    let mut small_order: Vec<usize> = page_blobs
++        .small_order
++        .iter()
++        .copied()
++        .filter(|b| !to_blobs.contains(b))
++        .collect();
++    small_order.extend_from_slice(&to_small);
++    let noise_order: Vec<usize> = page_blobs
++        .noise_order
++        .iter()
++        .copied()
++        .filter(|b| !to_small.contains(b))
++        .collect();
+     // `FindLeaderPartitions` inserts the leader runs into the grid before the
+     // grading pass; they act as image neighbours during region smoothing and
+     // become their own blocks.
+@@ -521,9 +546,9 @@
+         &mut finder.part_grid,
+         &mut projection,
+         blobs,
+-        &page_blobs.normal_order,
++        &normal_order,
+         &page_blobs.large_order,
+-        &page_blobs.noise_order,
++        &noise_order,
+         false, // not CJK
+         false,
+         false,
+@@ -566,9 +591,9 @@
+             &page_blobs.boxes,
+             &mut grid,
+             &page_blobs.image_order,
+-            &page_blobs.normal_order,
+-            &page_blobs.small_order,
+-            &page_blobs.noise_order,
++            &normal_order,
++            &small_order,
++            &noise_order,
+             &mut hlines,
+             &mut finder.part_grid,
+             min_gutter_width,
+@@ -579,7 +604,7 @@
+             blobs,
+             &mut grid,
+             &page_blobs.image_order,
+-            &page_blobs.normal_order,
++            &normal_order,
+         );
+     }
+     let reskew = tabfind
+@@ -596,7 +621,7 @@
+             .any(|&(first, second)| first - 1 <= width && width <= second + 1)
+     };
+     // With the tab vectors in place the rule edges are tightened to them.
+-    tabfind.set_blob_rule_edges(blobs, &page_blobs.normal_order);
++    tabfind.set_blob_rule_edges(blobs, &normal_order);
+     crate::textord::colpartitiongrid::set_tab_stops(
+         &mut finder.part_grid,
+         &mut tabfind,
+@@ -628,8 +653,8 @@
+         blobs,
+         &mut grid,
+         &page_blobs.image_order,
+-        &page_blobs.normal_order,
+-        &page_blobs.noise_order,
++        &normal_order,
++        &noise_order,
+         &hlines,
+         &dead_vectors,
+         &projection,
+@@ -648,11 +673,35 @@
+     finder.part_grid.find_figure_captions(blobs);
+     crate::textord::colpartitiongrid::refine_partition_partners(&mut finder.part_grid, blobs, true);
+     finder.smooth_partner_runs();
+-    crate::textord::colfind::release_blobs_and_cleanup_unused(blobs, &[&page_blobs.normal_order]);
++    crate::textord::colfind::release_blobs_and_cleanup_unused(blobs, &[&normal_order]);
+ 
+     let mut parts = finder.part_grid.take_partitions();
+-    let (blocks, to_blocks) = transform_to_blocks(&mut finder, &mut parts, blobs);
++    let (blocks, mut to_blocks) = transform_to_blocks(&mut finder, &mut parts, blobs);
+     finder.part_grid.restore_partitions(parts);
++    // `RotateAndReskewBlocks` (colfind.cpp:472): the blocks were found on the
++    // deskewed page; turn them back by the reskew and return their blobs to
++    // the image frame, so the rows are made where the ink really is. Without
++    // this, a skewed scan's rows were cut from the image along deskewed
++    // boxes, losing the far end of every long line.
++    let (mut deskew_v, mut reskew_v) = tabfind
++        .last_deskew_vectors
++        .unwrap_or(((1.0, 0.0), (1.0, 0.0)));
++    crate::textord::workingpartset::rotate_and_reskew_blocks(
++        false,
++        &mut to_blocks,
++        blobs,
++        (1.0, 0.0),
++        (1.0, 0.0),
++        (1.0, 0.0),
++        &mut deskew_v,
++        &mut reskew_v,
++    );
++    // Every later stage — the row making, which also reads the page's small
++    // and noise lists, and the crops — works in the image frame, so every blob
++    // goes back, not only the blocks' own lists.
++    for (b, &ib) in blobs.iter_mut().zip(image_boxes.iter()) {
++        b.bbox = ib;
++    }
+     PageBlocks {
+         blocks,
+         to_blocks,
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/lstm/functions.rs b/tesseract-core-5.5.3-0/src/lstm/functions.rs
+--- a/tesseract-core-5.5.3-0/src/lstm/functions.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/lstm/functions.rs	2026-12-12 09:20:19
+@@ -18,9 +18,23 @@
+ static TANH_TABLE: &[u8; K_TABLE_SIZE * 4] = include_bytes!("assets/tanhtable.bin");
+ static LOGISTIC_TABLE: &[u8; K_TABLE_SIZE * 4] = include_bytes!("assets/logistictable.bin");
+ 
++/// The tables decoded once (the same f32 bit patterns `from_le_bytes`
++/// reads); decoding 4 bytes per lookup showed up in the LSTM profile.
++fn decoded(bytes: &[u8; K_TABLE_SIZE * 4]) -> Box<[TFloat; K_TABLE_SIZE]> {
++    let mut t = Box::new([0.0 as TFloat; K_TABLE_SIZE]);
++    for (i, v) in t.iter_mut().enumerate() {
++        *v = f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
++    }
++    t
++}
++static TANH_F: std::sync::LazyLock<Box<[TFloat; K_TABLE_SIZE]>> =
++    std::sync::LazyLock::new(|| decoded(TANH_TABLE));
++static LOGISTIC_F: std::sync::LazyLock<Box<[TFloat; K_TABLE_SIZE]>> =
++    std::sync::LazyLock::new(|| decoded(LOGISTIC_TABLE));
++
+ #[inline]
+-fn table_entry(table: &[u8], index: usize) -> TFloat {
+-    f32::from_le_bytes(table[index * 4..index * 4 + 4].try_into().unwrap())
++fn table_entry(table: &[TFloat; K_TABLE_SIZE], index: usize) -> TFloat {
++    table[index]
+ }
+ 
+ /// `Tanh(x)` — LUT + linear interpolation, with the C++ sign fold.
+@@ -33,8 +47,8 @@
+     if index >= K_TABLE_SIZE - 1 {
+         return 1.0;
+     }
+-    let t0 = table_entry(TANH_TABLE, index);
+-    let t1 = table_entry(TANH_TABLE, index + 1);
++    let t0 = table_entry(&TANH_F, index);
++    let t1 = table_entry(&TANH_F, index + 1);
+     t0 + (t1 - t0) * (x - index as TFloat)
+ }
+ 
+@@ -48,8 +62,8 @@
+     if index >= K_TABLE_SIZE - 1 {
+         return 1.0;
+     }
+-    let l0 = table_entry(LOGISTIC_TABLE, index);
+-    let l1 = table_entry(LOGISTIC_TABLE, index + 1);
++    let l0 = table_entry(&LOGISTIC_F, index);
++    let l1 = table_entry(&LOGISTIC_F, index + 1);
+     l0 + (l1 - l0) * (x - index as TFloat)
+ }
+ 
+@@ -130,7 +144,7 @@
+     fn tanh_table_endpoints() {
+         assert_eq!(tanh(0.0), 0.0);
+         // exact table value at x=1 (index 256)
+-        let expect = table_entry(TANH_TABLE, 256);
++        let expect = table_entry(&TANH_F, 256);
+         assert_eq!(tanh(1.0), expect);
+         // clipping beyond table
+         assert_eq!(tanh(17.0), 1.0);
+@@ -144,15 +158,15 @@
+             let want = 1.0 / (1.0 + (-x).exp());
+             assert!((got - want).abs() < 2e-5, "x={x} got={got} want={want}");
+         }
+-        assert_eq!(logistic(0.0), table_entry(LOGISTIC_TABLE, 0)); // index 0, x=0
++        assert_eq!(logistic(0.0), table_entry(&LOGISTIC_F, 0)); // index 0, x=0
+     }
+ 
+     #[test]
+     fn interpolation_between_nodes() {
+         // halfway between two table nodes
+         let x = (1.5 / K_SCALE_FACTOR) as TFloat; // index 1, frac 0.5
+-        let t0 = table_entry(TANH_TABLE, 1);
+-        let t1 = table_entry(TANH_TABLE, 2);
++        let t0 = table_entry(&TANH_F, 1);
++        let t1 = table_entry(&TANH_F, 2);
+         let expect = t0 + (t1 - t0) * (x * K_SCALE_FACTOR - 1.0);
+         assert_eq!(tanh(x), expect);
+     }
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/lstm/lstmnet.rs b/tesseract-core-5.5.3-0/src/lstm/lstmnet.rs
+--- a/tesseract-core-5.5.3-0/src/lstm/lstmnet.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/lstm/lstmnet.rs	2026-12-12 09:20:19
+@@ -147,11 +147,11 @@
+                 &self.gate_weights[3],
+             );
+             if source.int_mode() {
+-                let row = source.i_row(t).to_vec();
+-                ci.matrix_dot_vector_i8(&row, &mut temp_ci);
+-                gi.matrix_dot_vector_i8(&row, &mut temp_gi);
+-                gf.matrix_dot_vector_i8(&row, &mut temp_gf);
+-                go.matrix_dot_vector_i8(&row, &mut temp_go);
++                let row = source.i_row(t);
++                ci.matrix_dot_vector_i8(row, &mut temp_ci);
++                gi.matrix_dot_vector_i8(row, &mut temp_gi);
++                gf.matrix_dot_vector_i8(row, &mut temp_gf);
++                go.matrix_dot_vector_i8(row, &mut temp_go);
+             } else {
+                 ci.matrix_dot_vector_f32(&curr_input, &mut temp_ci);
+                 gi.matrix_dot_vector_f32(&curr_input, &mut temp_gi);
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/lstm/networkio.rs b/tesseract-core-5.5.3-0/src/lstm/networkio.rs
+--- a/tesseract-core-5.5.3-0/src/lstm/networkio.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/lstm/networkio.rs	2026-12-12 09:20:19
+@@ -254,11 +254,9 @@
+         assert_eq!(self.int_mode, src.int_mode);
+         let n = self.d2.min(src.d2) as usize;
+         if self.int_mode {
+-            let s = src.i_row(src_t)[..n].to_vec();
+-            self.row_i(dest_t)[..n].copy_from_slice(&s);
++            self.row_i(dest_t)[..n].copy_from_slice(&src.i_row(src_t)[..n]);
+         } else {
+-            let s = src.f_row(src_t)[..n].to_vec();
+-            self.row_f(dest_t)[..n].copy_from_slice(&s);
++            self.row_f(dest_t)[..n].copy_from_slice(&src.f_row(src_t)[..n]);
+         }
+     }
+ 
+@@ -276,13 +274,13 @@
+         assert_eq!(self.int_mode, src.int_mode);
+         assert!(dest_offset + num_features <= self.num_features() as usize);
+         if self.int_mode {
+-            let s = src.i_row(src_t)[src_offset..src_offset + num_features].to_vec();
++            let s = &src.i_row(src_t)[src_offset..src_offset + num_features];
+             let d = self.row_i(dest_t);
+-            d[dest_offset..dest_offset + num_features].copy_from_slice(&s);
++            d[dest_offset..dest_offset + num_features].copy_from_slice(s);
+         } else {
+-            let s = src.f_row(src_t)[src_offset..src_offset + num_features].to_vec();
++            let s = &src.f_row(src_t)[src_offset..src_offset + num_features];
+             let d = self.row_f(dest_t);
+-            d[dest_offset..dest_offset + num_features].copy_from_slice(&s);
++            d[dest_offset..dest_offset + num_features].copy_from_slice(s);
+         }
+     }
+ 
+@@ -297,20 +295,20 @@
+         assert_eq!(self.int_mode, src.int_mode);
+         let dim = self.num_features() as usize;
+         if self.int_mode {
+-            let src_line = src.i_row(src_t).to_vec();
++            let src_line = src.i_row(src_t);
++            let dest = self.row_i(dest_t);
+             for i in 0..dim {
+-                let cur = self.i_row(dest_t)[i];
+-                if cur < src_line[i] {
+-                    self.row_i(dest_t)[i] = src_line[i];
++                if dest[i] < src_line[i] {
++                    dest[i] = src_line[i];
+                     max_line[i] = src_t as i32;
+                 }
+             }
+         } else {
+-            let src_line = src.f_row(src_t).to_vec();
++            let src_line = src.f_row(src_t);
++            let dest = self.row_f(dest_t);
+             for i in 0..dim {
+-                let cur = self.f_row(dest_t)[i];
+-                if cur < src_line[i] {
+-                    self.row_f(dest_t)[i] = src_line[i];
++                if dest[i] < src_line[i] {
++                    dest[i] = src_line[i];
+                     max_line[i] = src_t as i32;
+                 }
+             }
+@@ -359,13 +357,13 @@
+         assert!(num_features + feature_offset <= self.num_features() as usize);
+         for t in 0..width {
+             if self.int_mode {
+-                let s = src.i_row(t)[..num_features].to_vec();
++                let s = &src.i_row(t)[..num_features];
+                 let d = self.row_i(t);
+-                d[feature_offset..feature_offset + num_features].copy_from_slice(&s);
++                d[feature_offset..feature_offset + num_features].copy_from_slice(s);
+             } else {
+-                let s = src.f_row(t)[..num_features].to_vec();
++                let s = &src.f_row(t)[..num_features];
+                 let d = self.row_f(t);
+-                d[feature_offset..feature_offset + num_features].copy_from_slice(&s);
++                d[feature_offset..feature_offset + num_features].copy_from_slice(s);
+             }
+         }
+         // C++ zeroes src-width..dim1 rows in the packed block
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/lstm/weightmatrix.rs b/tesseract-core-5.5.3-0/src/lstm/weightmatrix.rs
+--- a/tesseract-core-5.5.3-0/src/lstm/weightmatrix.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/lstm/weightmatrix.rs	2026-12-12 09:22:08
+@@ -71,7 +71,52 @@
+     }
+ }
+ 
++/// int8 dot product with int32 accumulation. Integer addition is exact in
++/// any order, so the SIMD path returns the same total as the scalar loop.
++#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+ #[inline]
++#[allow(unsafe_code)]
++pub(crate) fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
++    use core::arch::wasm32::*;
++    let n = a.len().min(b.len());
++    let mut acc = i32x4_splat(0);
++    let mut k = 0;
++    while k + 16 <= n {
++        // SAFETY: k + 16 <= n bounds both 16-byte loads; wasm loads may be unaligned.
++        let (va, vb) = unsafe {
++            (
++                v128_load(a.as_ptr().add(k) as *const v128),
++                v128_load(b.as_ptr().add(k) as *const v128),
++            )
++        };
++        acc = i32x4_add(
++            acc,
++            i32x4_dot_i16x8(i16x8_extend_low_i8x16(va), i16x8_extend_low_i8x16(vb)),
++        );
++        acc = i32x4_add(
++            acc,
++            i32x4_dot_i16x8(i16x8_extend_high_i8x16(va), i16x8_extend_high_i8x16(vb)),
++        );
++        k += 16;
++    }
++    let mut total = i32x4_extract_lane::<0>(acc)
++        + i32x4_extract_lane::<1>(acc)
++        + i32x4_extract_lane::<2>(acc)
++        + i32x4_extract_lane::<3>(acc);
++    while k < n {
++        total += a[k] as i32 * b[k] as i32;
++        k += 1;
++    }
++    total
++}
++
++#[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
++#[inline]
++pub(crate) fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
++    a.iter().zip(b).map(|(&x, &y)| x as i32 * y as i32).sum()
++}
++
++#[inline]
+ fn row_i8(w: &G2Array<i8>, i: usize) -> &[i8] {
+     let d2 = w.dim2 as usize;
+     &w.data[i * d2..(i + 1) * d2]
+@@ -183,10 +228,7 @@
+         let n_in = self.wi.dim2 as usize - 1;
+         for (i, vout) in v[..self.wi.dim1 as usize].iter_mut().enumerate() {
+             let wi = row_i8(&self.wi, i);
+-            let mut total: i32 = 0;
+-            for j in 0..n_in {
+-                total += wi[j] as i32 * u[j] as i32;
+-            }
++            let total = dot_i8(&wi[..n_in], &u[..n_in]);
+             *vout = (total + wi[n_in] as i32 * i8::MAX as i32) as TFloat * self.scales[i];
+         }
+     }
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/textord/blobgrid.rs b/tesseract-core-5.5.3-0/src/textord/blobgrid.rs
+--- a/tesseract-core-5.5.3-0/src/textord/blobgrid.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/textord/blobgrid.rs	2026-12-12 11:29:49
+@@ -401,11 +401,18 @@
+     /// Register `box` as index `idx` when the grid does not know it yet —
+     /// the C++ `TabFind` inserts blobs into a grid that does not hold them.
+     pub fn register_box(&mut self, idx: usize, boxed: GridBox) {
+-        if idx >= self.boxes.len() {
+-            debug_assert_eq!(idx, self.boxes.len(), "blobs must be registered in order");
+-            self.boxes.push(boxed);
+-            self.ids.push(idx);
++        // An inverted box marks a slot no blob has claimed yet. The blob lists
++        // are not always in index order (FindLeadersAndMarkNoise appends the
++        // small blobs to the medium ones), so a later index can arrive first.
++        const UNCLAIMED: GridBox = GridBox { left: 1, bottom: 1, right: 0, top: 0 };
++        while self.boxes.len() <= idx {
++            let pos = self.boxes.len();
++            self.boxes.push(UNCLAIMED);
++            self.ids.push(pos);
+         }
++        if self.boxes[idx] == UNCLAIMED {
++            self.boxes[idx] = boxed;
++        }
+     }
+ 
+     /// `BBGrid::InsertBBox` for a box already registered here — the form
+@@ -429,6 +436,16 @@
+                     .partition_point(|&other| sort_by_box_left(&self.boxes[other], &b).is_lt());
+                 self.cells[ci].insert(pos, idx);
+             }
++        }
++    }
++
++    /// `BBGrid::RemoveBBox` for a blob inserted with [`Self::insert_box_with_id`]:
++    /// the callers hold blob ids, not arena positions, so every arena entry
++    /// carrying `id` leaves the cells.
++    pub fn remove_id_from_cells(&mut self, id: usize) {
++        let hits: Vec<usize> = (0..self.ids.len()).filter(|&i| self.ids[i] == id).collect();
++        for idx in hits {
++            self.remove_from_cells(idx);
+         }
+     }
+ 
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/textord/colfind.rs b/tesseract-core-5.5.3-0/src/textord/colfind.rs
+--- a/tesseract-core-5.5.3-0/src/textord/colfind.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/textord/colfind.rs	2026-12-12 10:43:31
+@@ -168,12 +168,38 @@
+     let mut good_parts: Vec<usize> = Vec::new();
+     let mut noise_parts: Vec<usize> = Vec::new();
+     let mut prev_grid_y = -1;
+-    let count = parts.len();
+-    for idx in 0..count {
+-        let (grid_y, box_type, is_noise) = {
++    // `gsearch.StartFullSearch()` / `NextFullSearch()` (bbgrid.h:685-715):
++    // rows from the top down, columns left to right, each partition only at
++    // the cell its (left, bottom) corner falls in and only while it is still
++    // registered there; `GridY()` is that cell's row. Walking the arena by
++    // index instead re-emitted partitions a merge had absorbed (duplicated
++    // paragraphs in PSM 3) and read the page out of order.
++    let order: Vec<(usize, i32)> = {
++        let g = &finder.part_grid;
++        let (gw, gh) = (g.base.gridwidth, g.base.gridheight);
++        let mut by_cell: Vec<Vec<usize>> = vec![Vec::new(); (gw * gh).max(0) as usize];
++        for (idx, p) in parts.iter().enumerate() {
++            let (gx, gy) = g.base.grid_coords(p.bbox.left, p.bbox.bottom);
++            if !g.cell(&gx, &gy).contains(&idx) {
++                continue;
++            }
++            by_cell[g.base.cell_index(gx, gy)].push(idx);
++        }
++        let mut order = Vec::new();
++        for gy in (0..gh).rev() {
++            for gx in 0..gw {
++                let ci = g.base.cell_index(gx, gy);
++                let mut cell = std::mem::take(&mut by_cell[ci]);
++                cell.sort_by_key(|&i| parts[i].bbox.left);
++                order.extend(cell.into_iter().map(|i| (i, gy)));
++            }
++        }
++        order
++    };
++    for (idx, grid_y) in order {
++        let (box_type, is_noise) = {
+             let p = &parts[idx];
+-            let gy = finder.part_grid.base.grid_coords(p.bbox.left, p.mid_y()).1;
+-            (gy, p.box_type(), p.box_type() == PolyBlockType::Noise)
++            (p.box_type(), p.box_type() == PolyBlockType::Noise)
+         };
+         if grid_y != prev_grid_y {
+             empty_temp_part_list(
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/textord/colpartitiongrid.rs b/tesseract-core-5.5.3-0/src/textord/colpartitiongrid.rs
+--- a/tesseract-core-5.5.3-0/src/textord/colpartitiongrid.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/textord/colpartitiongrid.rs	2026-12-12 16:32:13
+@@ -828,8 +828,13 @@
+                                 > K_BIG_PART_SIZE_RATIO * f64::from(shrunken.height())
+                         {
+                             let owner = first_owner + big_parts.len();
+-                            big_parts.push(remove_bad_box(self, blobs, part_idx, excluded, owner));
++                            // Leave the grid before the box shrinks, as the C++ does
++                            // (colpartitiongrid.cpp:561, 578): `remove_partition`
++                            // finds the cells from the current box, so afterwards it
++                            // misses the old ones and the stale entries make
++                            // `merge_part` absorb this partition for ever.
+                             self.remove_partition(part_idx);
++                            big_parts.push(remove_bad_box(self, blobs, part_idx, excluded, owner));
+                             self.insert_registered(part_idx, true, true);
+                             restarted = true;
+                             break;
+@@ -848,8 +853,8 @@
+                                 > K_BIG_PART_SIZE_RATIO * f64::from(shrunken.height())
+                         {
+                             let owner = first_owner + big_parts.len();
+-                            big_parts.push(remove_bad_box(self, blobs, n, excluded, owner));
+                             self.remove_partition(n);
++                            big_parts.push(remove_bad_box(self, blobs, n, excluded, owner));
+                             self.insert_registered(n, true, true);
+                             restarted = true;
+                             break;
+@@ -1488,6 +1493,13 @@
+         ];
+         grid.partition_mut(part0)
+             .absorb(&candidate_part, blobs, None);
++        // The C++ Absorb extracts the absorbed partition's partner lists and
++        // deletes it (colpartition.cpp:745-757). The port keeps its slot, and
++        // refine_partition_partners still visits it, so empty its lists:
++        // otherwise its stale links are one-sided and the refined list of the
++        // partition being merged into never shrinks, so the loop never ends.
++        grid.partition_mut(candidate).upper_partners.clear();
++        grid.partition_mut(candidate).lower_partners.clear();
+         for (li, list) in absorbed_lists.iter().enumerate() {
+             // li 0 is the absorbed partition's upper partners: they sit above
+             // the absorbed one, so from their side both the absorbed one and
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/textord/lgsort.rs b/tesseract-core-5.5.3-0/src/textord/lgsort.rs
+--- a/tesseract-core-5.5.3-0/src/textord/lgsort.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/textord/lgsort.rs	2026-12-12 09:01:59
+@@ -226,7 +226,32 @@
+ where
+     F: FnMut(&T, &T) -> bool,
+ {
+-    let len = last - first;
+-    v.swap(first, first + len - 1);
+-    adjust_heap(v, first, 0, len - 1, less);
++    // libstdc++ `__sort_heap` decrements `last` and then calls
++    // `__pop_heap(first, last, last)`: the root moves to `*last` and the heap
++    // that remains is `[first, last)`. The caller has already decremented, so
++    // the result slot is `last` itself; using `last - 1` here left a heap of
++    // length 0 on the final step, whose `len - 1` wrapped and indexed past the
++    // slice.
++    v.swap(first, last);
++    adjust_heap(v, first, 0, last - first, less);
++}
++
++#[cfg(test)]
++mod heap_tests {
++    #[test]
++    fn heap_fallback_sorts_every_length() {
++        let mut seed = 12345u64;
++        for len in 0..200usize {
++            let mut v: Vec<i32> = (0..len)
++                .map(|_| {
++                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
++                    ((seed >> 33) % 50) as i32
++                })
++                .collect();
++            let mut want = v.clone();
++            want.sort();
++            super::partial_sort(&mut v, 0, len, &mut |a: &i32, b: &i32| a < b);
++            assert_eq!(v, want, "len {len}");
++        }
++    }
+ }
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/textord/makerow.rs b/tesseract-core-5.5.3-0/src/textord/makerow.rs
+--- a/tesseract-core-5.5.3-0/src/textord/makerow.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/textord/makerow.rs	2026-12-12 11:29:57
+@@ -1196,8 +1196,19 @@
+     }
+     let mut row_offset = row_inc;
+     loop {
+-        // `data_relative(row_offset)` on a circular list wraps.
+-        let idx = ((ri as i64 + row_offset as i64).rem_euclid(rows.len() as i64)) as usize;
++        // `ELIST_ITERATOR::data_relative(int8_t offset)` (elst.h): the offset
++        // is narrowed to 8 bits; -1 is the previous row, a positive offset
++        // walks forward round the circular list, and an offset below -1
++        // (which it documents as invalid) returns the current row in a
++        // release build, so the row is then compared with itself.
++        let offset = row_offset as i8;
++        let idx = if offset == -1 {
++            (ri + rows.len() - 1) % rows.len()
++        } else if offset < -1 {
++            ri
++        } else {
++            (ri + offset as usize) % rows.len()
++        };
+         let next_row = &rows[idx];
+         let next_index = next_row.intercept().floor() as i32;
+         if (distance < 0
+@@ -1215,7 +1226,10 @@
+         }
+         row_offset += row_inc;
+         if !((next_index == line_index || next_index == line_index + distance + distance)
+-            && (row_offset as usize) < rows.len())
++            // `row_offset` is a signed int32_t in the C++ (makerow.cpp:700):
++            // walking backwards it goes negative and stays below the length,
++            // so the loop goes on instead of stopping after one step.
++            && row_offset < rows.len() as i32)
+         {
+             break;
+         }
+diff -ruN -x target -x Cargo.lock -x .cargo-ok -x Cargo.toml.orig -x .cargo_vcs_info.json a/tesseract-core-5.5.3-0/src/textord/strokewidth.rs b/tesseract-core-5.5.3-0/src/textord/strokewidth.rs
+--- a/tesseract-core-5.5.3-0/src/textord/strokewidth.rs	2006-07-23 20:21:28
++++ b/tesseract-core-5.5.3-0/src/textord/strokewidth.rs	2026-12-12 10:44:45
+@@ -162,12 +162,17 @@
+         noise_order: &[usize],
+         normal_blob_boxes: &[crate::textord::blobgrid::GridBox],
+         first_owner: usize,
+-    ) -> Vec<ColPartition> {
++    ) -> (Vec<ColPartition>, Vec<usize>, Vec<usize>) {
+         self.grid.clear_cells();
+-        let (leader_parts, _to_blobs, _to_small) =
++        let (leader_parts, to_blobs, to_small) =
+             self.find_leaders_and_mark_noise(blobs, small_order, noise_order, first_owner);
+-        // Set up the grid with the block's remaining (non-noise) blobs.
++        // Set up the grid with the block's remaining (non-noise) blobs: the
++        // C++ inserts `block->blobs`, which now ends with the non-leader small
++        // blobs FindLeadersAndMarkNoise moved there (strokewidth.cpp:492-503).
+         self.grid.insert_blob_list(normal_blob_boxes);
++        let moved_boxes: Vec<crate::textord::blobgrid::GridBox> =
++            to_blobs.iter().map(|&b| blobs[b].bbox).collect();
++        self.grid.insert_blob_list(&moved_boxes);
+         let mut result: Vec<ColPartition> = Vec::new();
+         for (i, part) in leader_parts.into_iter().enumerate() {
+             let owner = first_owner + i;
+@@ -176,7 +181,7 @@
+             mark_leader_neighbours(blobs, &self.grid, &part.bbox, false);
+             result.push(part);
+         }
+-        result
++        (result, to_blobs, to_small)
+     }
+ 
+     /// `StrokeWidth::ConfirmEasyMerge` (strokewidth.cpp:1911): the merge
+@@ -563,7 +568,7 @@
+                     );
+                     if is_diacritic {
+                         medium_diacritics += 1;
+-                        self.grid.remove_from_cells(b);
++                        self.grid.remove_id_from_cells(b);
+                         moved.push(b);
+                     }
+                 }
+@@ -598,7 +603,7 @@
+                     for &box_idx in &part.boxes {
+                         blobs[box_idx].owner = None;
+                         medium_diacritics += 1;
+-                        self.grid.remove_from_cells(box_idx);
++                        self.grid.remove_id_from_cells(box_idx);
+                     }
+                     part_grid.remove_partition(part_idx);
+                     moved.push(b);
+@@ -928,9 +933,9 @@
+             }
+             // Merge all the candidates into the blob; it leaves the grid and is
+             // re-inserted afterwards so the grid stays consistent.
+-            grid.remove_from_cells(b);
++            grid.remove_id_from_cells(b);
+             for &n in &overlapped {
+-                grid.remove_from_cells(n);
++                grid.remove_id_from_cells(n);
+                 // Mark the absorbed blob for deletion.
+                 blobs[n].region = BlobRegionType::Noise;
+                 let n_box = blobs[n].bbox;
+@@ -1053,6 +1058,7 @@
+         part_grid: &mut crate::textord::colpartitiongrid::ColPartitionGrid,
+         blobs: &mut [PartBlob],
+         normal_order: &[usize],
++        large_order: &[usize],
+         noise_order: &[usize],
+         projection: &crate::textord::textlineprojection::TextlineProjection,
+         evaluate: &dyn Fn(&ColPartition) -> i32,
+@@ -1131,9 +1137,14 @@
+             Self::confirm_easy_merge(p1, p2, blobs, blank_in_between)
+         };
+         part_grid.merges(&box_cb, &confirm_cb, blobs);
++        // `RemoveLargeUnusedBlobs` walks `block->large_blobs` only
++        // (strokewidth.cpp:1792). Passing the normal blobs here moved every
++        // unchained medium blob — isolated one- and two-character words such
++        // as table cells — into a big partition that never reaches the page,
++        // before `PartitionRemainingBlobs` could claim it.
+         found.extend(remove_large_unused_blobs(
+             blobs,
+-            normal_order,
++            large_order,
+             first_owner + found.len(),
+         ));
+         while part_grid.grid_smooth_neighbours(
+@@ -1282,6 +1293,7 @@
+             part_grid,
+             blobs,
+             normal_order,
++            large_order,
+             noise_order,
+             projection,
+             evaluate,
+@@ -1311,6 +1323,7 @@
+                 part_grid,
+                 blobs,
+                 normal_order,
++                large_order,
+                 noise_order,
+                 projection,
+                 evaluate,
+@@ -1403,6 +1416,7 @@
+             part_grid,
+             blobs,
+             normal_order,
++            large_order,
+             noise_order,
+             projection,
+             &evaluate,
+@@ -1433,6 +1447,7 @@
+                 part_grid,
+                 blobs,
+                 normal_order,
++                large_order,
+                 noise_order,
+                 projection,
+                 &evaluate,

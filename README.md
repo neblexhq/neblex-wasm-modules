@@ -16,6 +16,7 @@ This repository has a starter template and ready-to-use modules, all written in 
 | [json-repair](json-repair) | Turns almost-JSON from AI models (code fences, single quotes, trailing commas, cut-off output) into valid JSON and lists every fix | about 125 KB |
 | [html-to-text](html-to-text) | Turns HTML emails, pages and rich-text fields into clean text or Markdown, keeping headings, lists, tables and links | about 105 KB |
 | [key-value-extractor](key-value-extractor) | Pulls labeled values ("Invoice No:", "Total Due") and aligned tables out of document text, typed as numbers, amounts or dates | about 150 KB |
+| [ocr-text](ocr-text) | Reads the text in scanned and rendered document pages (invoices, statements, faxes, forms) with a pure-Rust Tesseract engine, line by line with positions and confidence, ready for `key-value-extractor` | about 6.4 MB |
 | [ics-parser](ics-parser) | Turns calendar invites and feeds (.ics) into events with organizer, attendees, times and time zones | about 115 KB |
 | [vcard-parser](vcard-parser) | Turns contact cards (.vcf, versions 2.1 to 4.0) into contacts with names, emails, phones and addresses | about 125 KB |
 | [user-agent-parser](user-agent-parser) | Reads browser, OS, device type and engine from user-agent strings, and flags bots and HTTP libraries | about 100 KB |
@@ -124,7 +125,7 @@ A Neblex module is a core WebAssembly module (not a component) that:
 
 The input is the step's JSON (one record or an array of records). The output must be valid JSON. The modules here pass each record through and add their results as new fields, so later steps in the flow can filter or route on them.
 
-Neblex accepts modules up to at least 3 MB, so there is room for a library when it does the job better than hand-written code. Smaller modules start faster, so leave out crates and features you don't use. Most modules here are 60 to 260 KB; decision-table, json-schema-validator and spreadsheet-calc carry a full engine and are 1.5 to 3 MB. A few crates they use expect a browser, so [vendor](vendor) holds copies patched to need nothing from the host.
+Neblex accepts modules of several megabytes, so there is room for a library when it does the job better than hand-written code. Smaller modules start faster, so leave out crates and features you don't use. Most modules here are 60 to 260 KB; decision-table, json-schema-validator and spreadsheet-calc carry a full engine and are 1.5 to 3 MB, and ocr-text carries an OCR engine and its English model in about 6.4 MB. A few crates they use expect a browser or needed fixes, so [vendor](vendor) holds patched copies.
 
 ## Build
 

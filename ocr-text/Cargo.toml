@@ -1,0 +1,25 @@
+[package]
+name = "ocr-text"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
+tesseract-core = { path = "../vendor/tesseract-core-5.5.3-0" }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "tiff", "bmp"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Unit tests run the OCR engine on a full page; an unoptimized engine makes them slow.
+[profile.dev.package."*"]
+opt-level = 3
